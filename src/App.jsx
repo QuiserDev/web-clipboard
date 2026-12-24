@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import Header from './components/Header'
 import Login from './components/Login'
@@ -7,24 +7,28 @@ import Dashboard from './components/Dashboard'
 import ChangePassword from './components/ChangePassword'
 import ViewAllItems from './components/clipboards/ViewAllItems'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
-import { ClipboardProvider } from './contexts/ClipboardContext'
 
 function App() {
   return (
     <AuthProvider>
-      <ClipboardProvider>
-        <Router>
-          <div className="App">
-            <AppContent />
-          </div>
-        </Router>
-      </ClipboardProvider>
+      <Router>
+        <AppContent />
+      </Router>
     </AuthProvider>
   )
 }
 
 function AppContent() {
-  const { user, loading } = useAuth()
+  const { user, loading, restoreFailed } = useAuth()
+
+  if (restoreFailed) {
+    return (
+      <div className="error" role="alert">
+        暂时无法验证登录状态。{' '}
+        <button className="btn btn-secondary" onClick={() => window.location.reload()}>重试</button>
+      </div>
+    )
+  }
 
   if (loading) {
     return (
@@ -58,7 +62,7 @@ function AppContent() {
           path="/view-all/:type" 
           element={user ? <ViewAllItems /> : <Navigate to="/login" />} 
         />
-        <Route path="/" element={<Navigate to={user ? "/dashboard" : "/login"} />} />
+        <Route path="*" element={<Navigate replace to={user ? '/dashboard' : '/login'} />} />
       </Routes>
     </>
   )

@@ -37,6 +37,9 @@ body {
 
 .nav-links {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 1rem;
   align-items: center;
 }
@@ -120,12 +123,19 @@ body {
 
 .clipboard-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(350px, 100%), 1fr));
   gap: 2rem;
   margin: 2rem 0;
 }
 
+.clipboard-panel {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .clipboard-section {
+  flex: 1;
   background: white;
   border-radius: 10px;
   padding: 1.5rem;
@@ -151,6 +161,9 @@ body {
 }
 
 .upload-area {
+  font: inherit;
+  color: inherit;
+  background-color: white;
   border: 2px dashed #ddd;
   border-radius: 5px;
   padding: 1.5rem;
@@ -218,7 +231,6 @@ body {
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
   margin-bottom: 0.1rem;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -234,26 +246,16 @@ body {
 }
 
 .preview-item .action-buttons {
-  display: flex;
-  gap: 0.5rem;
   flex-shrink: 0;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  background-color: #f8f9ff;
-  padding: 0.5rem;
-  border-radius: 0 5px 5px 0;
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  z-index: 10;
+  margin-left: 0.5rem;
 }
 
-.preview-item:hover .action-buttons {
-  opacity: 1;
+@media (hover: none), (pointer: coarse), (max-width: 420px) {
+  .preview-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
 }
 
 .text-item {
@@ -263,7 +265,7 @@ body {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   -webkit-box-orient: vertical;
-  white-space: normal;
+  white-space: pre-wrap;
   word-break: break-word;
   flex: 1;
   min-width: 0;
@@ -273,8 +275,9 @@ body {
 }
 
 .image-preview {
-  width: 120px;
-  height: 120px;
+  max-width: 50%;
+  width: 72px;
+  aspect-ratio: 1;
   object-fit: cover;
   border-radius: 5px;
   margin: 0.25rem;
@@ -321,7 +324,7 @@ body {
 
 .items-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
   gap: 1.5rem;
 }
 
@@ -456,6 +459,7 @@ body {
 }
 
 .error {
+  overflow-wrap: anywhere;
   text-align: center;
   padding: 2rem;
   color: #e74c3c;
@@ -488,7 +492,7 @@ body {
 
 /* 预览区域小按钮样式 */
 .preview-item .btn {
-  padding: 0.5rem 1rem;
+  padding: 0.5rem 0.65rem;
   font-size: 0.9rem;
   height: 32px;
   display: flex;
@@ -510,20 +514,13 @@ textarea + .btn {
 }
 
 /* 模态框样式 */
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+.modal-content::backdrop {
   background-color: rgba(0, 0, 0, 0.5);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 1000;
 }
 
 .modal-content {
+  margin: auto;
+  border: none;
   background: white;
   padding: 2rem;
   border-radius: 10px;
@@ -545,6 +542,32 @@ textarea + .btn {
 
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
   justify-content: center;
+}
+
+@media (max-width: 640px) {
+  .nav, .view-all-header {
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .nav-links {
+    justify-content: center;
+    gap: 0.5rem;
+  }
+
+  .clipboard-section, .item-card, .modal-content {
+    min-width: 0;
+    padding: 1rem;
+  }
+
+  .clipboard-section {
+    min-height: 0;
+  }
+
+  .btn {
+    padding: 0.6rem 0.9rem;
+  }
 }

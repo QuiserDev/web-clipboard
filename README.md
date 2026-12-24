@@ -28,11 +28,14 @@
 ```
 web-clipboard/
 ├── server/
-│   ├── index.js                 # 服务端入口
+│   ├── index.js                 # 初始化数据库、监听端口
+│   ├── app.js                   # Express 应用、路由、错误处理
+│   ├── config.js                # 环境变量和存储路径
 │   ├── database/
 │   │   └── db.js                # 数据库初始化与连接管理
 │   ├── middleware/
-│   │   └── auth.js              # JWT 认证中间件
+│   │   ├── auth.js              # JWT 认证中间件
+│   │   └── asyncHandler.js      # 异步路由的统一异常处理
 │   ├── routes/
 │   │   ├── auth.js              # 注册 / 登录 / 用户信息 / 修改密码
 │   │   └── clipboard.js         # 文字 / 图片 / 文件 CRUD
@@ -41,9 +44,8 @@ web-clipboard/
 │   ├── main.jsx                 # 应用入口
 │   ├── App.jsx                  # 路由配置
 │   ├── index.css                # 全局样式
-│   ├── contexts/
-│   │   ├── AuthContext.jsx       # 用户认证上下文
-│   │   └── ClipboardContext.jsx  # 剪贴板刷新上下文
+│   ├── api/client.js            # Axios 实例与登录过期处理
+│   ├── contexts/AuthContext.jsx # 用户认证上下文
 │   └── components/
 │       ├── Header.jsx           # 导航栏
 │       ├── Login.jsx            # 登录页
@@ -54,12 +56,16 @@ web-clipboard/
 │       ├── FileIcon.jsx         # 文件类型图标
 │       └── clipboards/
 │           ├── TextClipboard.jsx    # 文字剪贴板
-│           ├── ImageClipboard.jsx   # 图片剪贴板
-│           ├── FileClipboard.jsx    # 文件剪贴板
+│           ├── UploadClipboard.jsx  # 图片和文件上传
+│           ├── ClipboardItems.jsx   # 首页与历史页共用列表
+│           ├── ImagePreview.jsx     # 已登录用户的图片预览
+│           ├── DeleteDialog.jsx     # 删除确认
+│           ├── clipboard.js         # 复制、下载、大小与时间格式化
 │           └── ViewAllItems.jsx     # 查看全部记录
+├── test/                       # HTTP + SQLite、前端工具函数回归测试
 ├── index.html                  # HTML 模板
 ├── vite.config.js              # Vite 配置（含 API 代理）
-├── .env.production             # 生产环境变量
+├── .env.production             # 本地配置，不提交到版本库
 └── package.json
 ```
 
@@ -67,30 +73,31 @@ web-clipboard/
 
 ### 环境要求
 
-- Node.js >= 16
+- 推荐 Node.js 22 或 24 LTS（运行测试需要 Node.js 18 或更高版本）
 - npm >= 7
 
 ### 安装
 
 ```bash
 cd web-clipboard
-npm install
+npm ci
 ```
 
 ### 配置环境变量
 
-项目根目录下创建 `.env.production` 文件（已有示例可参考）：
+服务端读取项目根目录的 `.env.production`，同名的系统环境变量优先。开发时可不创建；生产部署时请配置 `NODE_ENV=production` 并设置独立的随机 `JWT_SECRET`。例如：
 
 ```env
 NODE_ENV=production
 PORT=5000
 DATABASE_PATH=./server/database/clipboard.db
 UPLOAD_PATH=./server/uploads
-JWT_SECRET=替换为你的随机密钥
-SESSION_SECRET=替换为你的随机密钥
+JWT_SECRET=
 ```
 
-> ⚠️ **生产环境务必修改 `JWT_SECRET` 为随机字符串**，默认密钥仅用于开发。
+可执行 `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` 生成随机值填入 `JWT_SECRET`，不要提交到仓库。生产模式下留空会拒绝启动；开发环境未配置时使用临时密钥，重启后需重新登录。
+
+`DATABASE_PATH`、`UPLOAD_PATH` 支持绝对路径；相对路径以项目根目录为基准。**从旧版升级时，务必确认路径指向已有数据库和上传目录**，旧版忽略这两个配置。默认位置及表结构未变。不要把数据目录放在公开的 `dist/` 目录中。
 
 ### 开发模式
 
@@ -103,6 +110,14 @@ npm run dev
 - 前端：`http://localhost:3000`
 - 后端 API：`http://localhost:5000`
 - Vite 自动将 `/api` 和 `/uploads` 请求代理到后端
+
+### 回归测试
+
+```bash
+npm test
+```
+
+使用 Node.js 内置测试框架、随机本地端口和临时数据库/上传目录，覆盖认证、文字保真、上传下载、用户隔离、删除和旧记录读取。不会读写已有剪贴板数据。
 
 ### 生产部署
 
@@ -140,8 +155,9 @@ npm run server
 | POST | `/api/clipboard/file` | 上传文件 | 是 |
 | GET | `/api/clipboard/file?limit=N` | 获取文件列表 | 是 |
 | DELETE | `/api/clipboard/file/:id` | 删除文件 | 是 |
+| GET | `/uploads/:filename` | 读取本人上传的图片或文件 | 是 |
 
-所有认证接口需在请求头携带 `Authorization: Bearer <token>`。
+所有需认证的接口都应携带 `Authorization: Bearer <token>`。旧上传地址仍然有效，但不能匿名打开；网页通过带认证的请求获取内容后预览或下载。升级时请一起更新前后端。删除仅需记录 ID，不需要提交文件名。
 
 ## 数据库
 
@@ -152,7 +168,7 @@ npm run server
 - **image_items** — 图片元信息（文件名、MIME、大小）
 - **file_items** — 文件元信息（文件名、MIME、大小）
 
-数据库文件和上传文件均位于 `server/` 目录下，不纳入版本控制。
+默认数据库文件和上传文件位于 `server/` 目录下，不纳入版本控制。使用自定义位置时请自行配置忽略和备份。
 
 ## 限制说明
 

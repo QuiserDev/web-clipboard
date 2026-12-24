@@ -7,7 +7,6 @@ function ChangePassword() {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
   const [loading, setLoading] = useState(false)
   
   const { changePassword, logout } = useAuth()
@@ -33,17 +32,12 @@ function ChangePassword() {
 
     setLoading(true)
     setError('')
-    setSuccess('')
     
     const result = await changePassword(currentPassword, newPassword)
     
     if (result.success) {
-      setSuccess('密码修改成功！即将跳转到登录页...')
-      // 立即清除登录态并跳转
       logout()
-      setTimeout(() => {
-        navigate('/login')
-      }, 1500)
+      navigate('/login', { replace: true, state: { passwordChanged: true } })
     } else {
       setError(result.error)
     }
@@ -69,24 +63,13 @@ function ChangePassword() {
             </div>
           )}
           
-          {success && (
-            <div style={{ 
-              background: '#e8f5e8', 
-              color: '#2e7d32', 
-              padding: '0.75rem', 
-              borderRadius: '5px', 
-              marginBottom: '1rem' 
-            }}>
-              {success}
-            </div>
-          )}
-          
           <form onSubmit={handleSubmit}>
             <div className="form-group">
               <label htmlFor="currentPassword">当前密码</label>
               <input
                 type="password"
                 id="currentPassword"
+                autoComplete="current-password"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 placeholder="请输入当前密码"
@@ -99,6 +82,7 @@ function ChangePassword() {
               <input
                 type="password"
                 id="newPassword"
+                autoComplete="new-password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="请输入新密码（至少6位）"
@@ -111,6 +95,7 @@ function ChangePassword() {
               <input
                 type="password"
                 id="confirmPassword"
+                autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="请再次输入新密码"

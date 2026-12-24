@@ -1,326 +1,155 @@
+import { randomUUID } from 'node:crypto'
+import { unlink } from 'node:fs/promises'
+import path from 'node:path'
 import express from 'express'
 import multer from 'multer'
-import path from 'path'
-import { fileURLToPath } from 'url'
-import fs from 'fs'
-import { getDB } from '../database/db.js'
+import { uploadsDir } from '../config.js'
+import { get, all } from '../database/db.js'
 import { authenticateToken } from '../middleware/auth.js'
-
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
+import asyncHandler from '../middleware/asyncHandler.js'
 
 const router = express.Router()
-
-// 上传目录路径
-const uploadsDir = path.join(__dirname, '../uploads')
-
-// 文字内容最大长度
 const MAX_TEXT_LENGTH = 10000
 
-// 配置multer用于文件上传
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    if (!fs.existsSync(uploadsDir)) {
-      fs.mkdirSync(uploadsDir, { recursive: true })
-    }
-    cb(null, uploadsDir)
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9)
-    cb(null, uniqueSuffix + path.extname(file.originalname))
+// SELECT 和 RETURNING 共用投影，始终返回数据库中的 UTC 时间。
+const BASE_FIELDS = `id, strftime('%Y-%m-%dT%H:%M:%fZ', created_at) AS createdAt`
+const TEXT_FIELDS = `${BASE_FIELDS}, content`
+const FILE_FIELDS = `${BASE_FIELDS}, filename, original_name AS originalName, size, mime_type AS mimeType`
+
+const upload = multer({
+  defParamCharset: 'utf8',
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, uploadsDir),
+    filename: (req, file, cb) => cb(null, randomUUID() + path.extname(file.originalname))
+  }),
+  fileFilter(req, file, cb) {
+    cb(null, file.fieldname !== 'image' || file.mimetype.startsWith('image/'))
   }
 })
 
-const upload = multer({ storage })
+function fileItem(row) {
+  return { ...row, url: `/uploads/${encodeURIComponent(row.filename)}` }
+}
 
-// 文字剪贴板路由
-router.route('/text/:id?')
-  .delete(authenticateToken, (req, res) => {
-    const id = req.params.id || req.body.id
-    
-    if (!id) {
-      return res.status(400).json({ message: '项目ID不能为空' })
-    }
+function isStoredFilename(filename) {
+  return filename && filename !== '.' && filename !== '..' && !/[/\\\0]/.test(filename)
+}
 
-    const db = getDB()
+async function removeUpload(filename) {
+  if (!isStoredFilename(filename)) return
+  try {
+    await unlink(path.join(uploadsDir, filename))
+  } catch (error) {
+    // 元数据已删除或未写入，不因清理失败覆盖原操作的结果。
+    if (error.code !== 'ENOENT') console.error('清理上传文件失败:', error.message)
+  }
+}
 
-    db.run(
-      'DELETE FROM text_items WHERE id = ? AND user_id = ?',
-      [id, req.user.id],
-      function(err) {
-        if (err) {
-          return res.status(500).json({ message: '删除文字失败' })
-        }
+async function createText(req, res) {
+  const content = req.body?.content
+  if (typeof content !== 'string' || !content.trim()) {
+    return res.status(400).json({ message: '文字内容不能为空' })
+  }
+  if (content.length > MAX_TEXT_LENGTH) {
+    return res.status(400).json({ message: `文字内容不能超过${MAX_TEXT_LENGTH}个字符` })
+  }
 
-        if (this.changes === 0) {
-          return res.status(404).json({ message: '项目不存在或无权删除' })
-        }
+  const item = await get(
+    `INSERT INTO text_items (user_id, content) VALUES (?, ?) RETURNING ${TEXT_FIELDS}`,
+    [req.user.id, content]
+  )
+  res.json({ item })
+}
 
-        res.json({ success: true })
-      }
+async function createUpload(req, res, table) {
+  const file = req.file
+  if (!file) {
+    const message = table === 'image_items' ? '请选择有效的图片文件' : '请选择文件'
+    return res.status(400).json({ message })
+  }
+
+  let row
+  try {
+    row = await get(
+      `INSERT INTO ${table} (user_id, filename, original_name, size, mime_type)
+       VALUES (?, ?, ?, ?, ?) RETURNING ${FILE_FIELDS}`,
+      [req.user.id, file.filename, file.originalname, file.size, file.mimetype]
     )
-  })
-  .get(authenticateToken, (req, res) => {
-    const limit = parseInt(req.query.limit)
-    const db = getDB()
-    
-    let query = 'SELECT * FROM text_items WHERE user_id = ? ORDER BY created_at DESC'
-    let params = [req.user.id]
-    
-    if (limit) {
-      query += ' LIMIT ?'
-      params.push(limit)
-    }
+  } catch (error) {
+    await removeUpload(file.filename)
+    throw error
+  }
+  res.json({ item: fileItem(row) })
+}
 
-    db.all(query, params, (err, rows) => {
-      if (err) {
-        return res.status(500).json({ message: '获取文字失败' })
-      }
+// 表名只取自固定的路由定义，所有请求参数均使用绑定变量。
+for (const type of ['text', 'image', 'file']) {
+  const table = `${type}_items`
+  const isText = type === 'text'
+  const fields = isText ? TEXT_FIELDS : FILE_FIELDS
+  const route = router.route(`/${type}/:id?`)
 
-      const items = rows.map(row => ({
-        id: row.id,
-        content: row.content,
-        createdAt: row.created_at
-      }))
-
-      res.json({ items })
-    })
-  })
-  .post(authenticateToken, (req, res) => {
-    const { content } = req.body
-
-    if (!content || content.trim() === '') {
-      return res.status(400).json({ message: '文字内容不能为空' })
-    }
-
-    if (content.length > MAX_TEXT_LENGTH) {
-      return res.status(400).json({ message: `文字内容不能超过${MAX_TEXT_LENGTH}个字符` })
-    }
-
-    const db = getDB()
-
-    db.run(
-      'INSERT INTO text_items (user_id, content) VALUES (?, ?)',
-      [req.user.id, content.trim()],
-      function(err) {
-        if (err) {
-          return res.status(500).json({ message: '保存文字失败' })
-        }
-
-        res.json({
-          item: {
-            id: this.lastID,
-            content: content.trim(),
-            createdAt: new Date().toISOString()
-          }
-        })
-      }
+  route.get(authenticateToken, asyncHandler(async (req, res) => {
+    const limit = Number.parseInt(req.query.limit, 10)
+    const rows = await all(
+      `SELECT ${fields} FROM ${table} WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+      [req.user.id, Number.isSafeInteger(limit) && limit > 0 ? limit : -1]
     )
-  })
+    res.json({ items: isText ? rows : rows.map(fileItem) })
+  }))
 
-// 图片剪贴板路由
-router.route('/image/:id?')
-  .delete(authenticateToken, (req, res) => {
-    const id = req.params.id || req.body.id
-    const filename = req.body.filename
-    
-    if (!id) {
-      return res.status(400).json({ message: '项目ID不能为空' })
-    }
+  route.delete(authenticateToken, asyncHandler(async (req, res) => {
+    const id = req.params.id ?? req.body?.id
+    if (!id) return res.status(400).json({ message: '项目ID不能为空' })
 
-    const db = getDB()
-
-    db.run(
-      'DELETE FROM image_items WHERE id = ? AND user_id = ?',
-      [id, req.user.id],
-      function(err) {
-        if (err) {
-          return res.status(500).json({ message: '删除图片失败' })
-        }
-
-        if (this.changes === 0) {
-          return res.status(404).json({ message: '项目不存在或无权删除' })
-        }
-
-        // 删除物理文件
-        if (filename) {
-          const filePath = path.join(uploadsDir, filename)
-          try {
-            if (fs.existsSync(filePath)) {
-              fs.unlinkSync(filePath)
-            }
-          } catch (fileErr) {
-            console.error('删除文件失败:', fileErr.message)
-          }
-        }
-
-        res.json({ success: true })
-      }
+    // 同一条语句检查归属、删除记录并取得实际存储名，不接受客户端指定文件名。
+    const row = await get(
+      `DELETE FROM ${table} WHERE id = ? AND user_id = ? RETURNING ${isText ? 'id' : 'filename'}`,
+      [id, req.user.id]
     )
-  })
-  .get(authenticateToken, (req, res) => {
-    const limit = parseInt(req.query.limit)
-    const db = getDB()
-    
-    let query = 'SELECT * FROM image_items WHERE user_id = ? ORDER BY created_at DESC'
-    let params = [req.user.id]
-    
-    if (limit) {
-      query += ' LIMIT ?'
-      params.push(limit)
-    }
+    if (!row) return res.status(404).json({ message: '项目不存在或无权删除' })
+    if (!isText) await removeUpload(row.filename)
+    res.json({ success: true })
+  }))
 
-    db.all(query, params, (err, rows) => {
-      if (err) {
-        return res.status(500).json({ message: '获取图片失败' })
-      }
-
-      const items = rows.map(row => ({
-        id: row.id,
-        filename: row.filename,
-        originalName: row.original_name,
-        size: row.size,
-        mimeType: row.mime_type,
-        url: `/uploads/${row.filename}`,
-        createdAt: row.created_at
-      }))
-
-      res.json({ items })
-    })
-  })
-  .post(authenticateToken, upload.single('image'), (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ message: '请选择图片文件' })
-    }
-
-    if (!req.file.mimetype.startsWith('image/')) {
-      fs.unlinkSync(req.file.path) // 删除无效文件
-      return res.status(400).json({ message: '请上传有效的图片文件' })
-    }
-
-    const db = getDB()
-
-    db.run(
-      'INSERT INTO image_items (user_id, filename, original_name, size, mime_type) VALUES (?, ?, ?, ?, ?)',
-      [req.user.id, req.file.filename, req.file.originalname, req.file.size, req.file.mimetype],
-      function(err) {
-        if (err) {
-          fs.unlinkSync(req.file.path) // 删除文件
-          return res.status(500).json({ message: '上传图片失败' })
-        }
-
-        res.json({
-          item: {
-            id: this.lastID,
-            filename: req.file.filename,
-            originalName: req.file.originalname,
-            url: `/uploads/${req.file.filename}`,
-            size: req.file.size,
-            createdAt: new Date().toISOString()
-          }
-        })
-      }
+  if (isText) {
+    route.post(authenticateToken, asyncHandler(createText))
+  } else {
+    route.post(
+      authenticateToken,
+      upload.single(type),
+      asyncHandler((req, res) => createUpload(req, res, table))
     )
-  })
+  }
+}
 
-// 文件剪贴板路由
-router.route('/file/:id?')
-  .delete(authenticateToken, (req, res) => {
-    const id = req.params.id || req.body.id
-    const filename = req.body.filename
-    
-    if (!id) {
-      return res.status(400).json({ message: '项目ID不能为空' })
+// 由应用在 authenticateToken 之后挂载，兼容原有 /uploads/:filename 地址。
+export const serveUpload = asyncHandler(async (req, res, next) => {
+  const { filename } = req.params
+  const notFound = () => res.status(404).json({ message: '文件不存在' })
+  if (!isStoredFilename(filename)) return notFound()
+
+  const file = await get(
+    `SELECT original_name, mime_type FROM image_items WHERE user_id = ? AND filename = ?
+     UNION ALL
+     SELECT original_name, mime_type FROM file_items WHERE user_id = ? AND filename = ?
+     LIMIT 1`,
+    [req.user.id, filename, req.user.id, filename]
+  )
+  if (!file) return notFound()
+
+  res.download(filename, file.original_name, {
+    root: uploadsDir,
+    headers: {
+      'Content-Type': file.mime_type,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff'
     }
-
-    const db = getDB()
-
-    db.run(
-      'DELETE FROM file_items WHERE id = ? AND user_id = ?',
-      [id, req.user.id],
-      function(err) {
-        if (err) {
-          return res.status(500).json({ message: '删除文件失败' })
-        }
-
-        if (this.changes === 0) {
-          return res.status(404).json({ message: '项目不存在或无权删除' })
-        }
-
-        // 删除物理文件
-        if (filename) {
-          const filePath = path.join(uploadsDir, filename)
-          try {
-            if (fs.existsSync(filePath)) {
-              fs.unlinkSync(filePath)
-            }
-          } catch (fileErr) {
-            console.error('删除文件失败:', fileErr.message)
-          }
-        }
-
-        res.json({ success: true })
-      }
-    )
+  }, error => {
+    if (!error) return
+    if (!res.headersSent && error.code === 'ENOENT') return notFound()
+    next(error)
   })
-  .get(authenticateToken, (req, res) => {
-    const limit = parseInt(req.query.limit)
-    const db = getDB()
-    
-    let query = 'SELECT * FROM file_items WHERE user_id = ? ORDER BY created_at DESC'
-    let params = [req.user.id]
-    
-    if (limit) {
-      query += ' LIMIT ?'
-      params.push(limit)
-    }
-
-    db.all(query, params, (err, rows) => {
-      if (err) {
-        return res.status(500).json({ message: '获取文件失败' })
-      }
-
-      const items = rows.map(row => ({
-        id: row.id,
-        filename: row.filename,
-        originalName: row.original_name,
-        size: row.size,
-        mimeType: row.mime_type,
-        url: `/uploads/${row.filename}`,
-        createdAt: row.created_at
-      }))
-
-      res.json({ items })
-    })
-  })
-  .post(authenticateToken, upload.single('file'), (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ message: '请选择文件' })
-    }
-
-    const db = getDB()
-
-    db.run(
-      'INSERT INTO file_items (user_id, filename, original_name, size, mime_type) VALUES (?, ?, ?, ?, ?)',
-      [req.user.id, req.file.filename, req.file.originalname, req.file.size, req.file.mimetype],
-      function(err) {
-        if (err) {
-          fs.unlinkSync(req.file.path) // 删除文件
-          return res.status(500).json({ message: '上传文件失败' })
-        }
-
-        res.json({
-          item: {
-            id: this.lastID,
-            filename: req.file.filename,
-            originalName: req.file.originalname,
-            url: `/uploads/${req.file.filename}`,
-            size: req.file.size,
-            createdAt: new Date().toISOString()
-          }
-        })
-      }
-    )
-  })
+})
 
 export default router

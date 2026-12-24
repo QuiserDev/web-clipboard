@@ -37,7 +37,7 @@ function Register() {
     const result = await register(email, password, name)
     
     if (result.success) {
-      navigate('/dashboard')
+      navigate('/dashboard', { replace: true })
     } else {
       setError(result.error)
     }
@@ -69,6 +69,8 @@ function Register() {
               <input
                 type="text"
                 id="name"
+                autoComplete="name"
+                maxLength={50}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="请输入姓名"
@@ -81,6 +83,7 @@ function Register() {
               <input
                 type="email"
                 id="email"
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="请输入邮箱"
@@ -93,6 +96,7 @@ function Register() {
               <input
                 type="password"
                 id="password"
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="请输入密码（至少6位）"
@@ -105,6 +109,7 @@ function Register() {
               <input
                 type="password"
                 id="confirmPassword"
+                autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="请再次输入密码"

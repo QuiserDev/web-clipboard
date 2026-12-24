@@ -1,95 +1,73 @@
-import React, { useState, useEffect } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import TextClipboard from './clipboards/TextClipboard'
-import ImageClipboard from './clipboards/ImageClipboard'
-import FileClipboard from './clipboards/FileClipboard'
-import axios from 'axios'
-import { useClipboard } from '../contexts/ClipboardContext'
-import { useAuth } from '../contexts/AuthContext'
+import UploadClipboard from './clipboards/UploadClipboard'
+import api from '../api/client'
 
-function Dashboard() {
-  const [textItems, setTextItems] = useState([])
-  const [imageItems, setImageItems] = useState([])
-  const [fileItems, setFileItems] = useState([])
-  const { clipboardUpdate } = useClipboard()
-  const { user } = useAuth()
+const limit = 5
+
+// Each panel loads independently; a failed request must not hide the other two.
+function RecentItems({ type, component: Clipboard }) {
+  const [items, setItems] = useState(null)
+  const [failed, setFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const pending = useRef(null)
 
   useEffect(() => {
-    fetchRecentItems()
-  }, [clipboardUpdate, user])
+    const controller = new AbortController()
+    pending.current = controller
+    const { signal } = controller
+    setFailed(false)
+    api.get(`/api/clipboard/${type}`, { params: { limit }, signal })
+      .then(({ data }) => {
+        if (!signal.aborted) setItems(data.items)
+      })
+      .catch(() => {
+        if (!signal.aborted) setFailed(true)
+      })
+      .finally(() => {
+        if (pending.current === controller) pending.current = null
+      })
+    return () => controller.abort()
+  }, [type, revision])
 
-  const fetchRecentItems = async () => {
-    if (!user) return
-    
-    const token = localStorage.getItem('token')
-    if (token) {
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`
+  function add(item) {
+    // A refill started before this upload may still contain an older list.
+    pending.current?.abort()
+    setItems(previous => [item, ...previous.filter(row => row.id !== item.id)].slice(0, limit))
+  }
+
+  function remove(id) {
+    setItems(previous => previous.filter(item => item.id !== id))
+    // Refill the last slot if there may be more records in history.
+    if (items.length === limit || pending.current) {
+      pending.current?.abort()
+      setRevision(value => value + 1)
     }
-
-    try {
-      const [textRes, imageRes, fileRes] = await Promise.all([
-        axios.get('/api/clipboard/text?limit=5'),
-        axios.get('/api/clipboard/image?limit=5'),
-        axios.get('/api/clipboard/file?limit=5')
-      ])
-      
-      setTextItems(textRes.data.items || [])
-      setImageItems(imageRes.data.items || [])
-      setFileItems(fileRes.data.items || [])
-    } catch (error) {
-      console.error('获取剪贴板内容失败:', error)
-    }
-  }
-
-  const handleTextAdd = (newItem) => {
-    setTextItems(prev => [newItem, ...prev].slice(0, 5))
-  }
-
-  const handleImageAdd = (newItem) => {
-    setImageItems(prev => [newItem, ...prev].slice(0, 5))
-  }
-
-  const handleFileAdd = (newItem) => {
-    setFileItems(prev => [newItem, ...prev].slice(0, 5))
-  }
-
-  // #11: 仅前端过滤，不发起不必要的二次请求
-  const handleTextDelete = (itemId) => {
-    setTextItems(prev => prev.filter(item => item.id !== itemId))
-  }
-
-  const handleImageDelete = (itemId) => {
-    setImageItems(prev => prev.filter(item => item.id !== itemId))
-  }
-
-  const handleFileDelete = (itemId) => {
-    setFileItems(prev => prev.filter(item => item.id !== itemId))
   }
 
   return (
-    <div className="container">
-      <h1 style={{ textAlign: 'center', margin: '2rem 0' }}>我的剪贴板</h1>
-      
-      <div className="clipboard-grid">
-        <TextClipboard 
-          items={textItems}
-          onItemAdd={handleTextAdd}
-          onItemDelete={handleTextDelete}
-        />
-        
-        <ImageClipboard 
-          items={imageItems}
-          onItemAdd={handleImageAdd}
-          onItemDelete={handleImageDelete}
-        />
-        
-        <FileClipboard 
-          items={fileItems}
-          onItemAdd={handleFileAdd}
-          onItemDelete={handleFileDelete}
-        />
-      </div>
+    <div className="clipboard-panel">
+      {failed && (
+        <div className="error" role="alert">
+          加载失败。{' '}
+          <button className="btn btn-secondary" onClick={() => setRevision(value => value + 1)}>重试</button>
+        </div>
+      )}
+      {!items && !failed && <div className="loading">加载中...</div>}
+      {items && <Clipboard type={type} items={items} onItemAdd={add} onItemDelete={remove} />}
     </div>
   )
 }
 
-export default Dashboard
+export default function Dashboard() {
+  return (
+    <div className="container">
+      <h1 style={{ textAlign: 'center', margin: '2rem 0' }}>我的剪贴板</h1>
+      <div className="clipboard-grid">
+        <RecentItems type="text" component={TextClipboard} />
+        <RecentItems type="image" component={UploadClipboard} />
+        <RecentItems type="file" component={UploadClipboard} />
+      </div>
+    </div>
+  )
+}

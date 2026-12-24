@@ -1,105 +1,77 @@
 import sqlite3 from 'sqlite3'
-import path from 'path'
-import { fileURLToPath } from 'url'
-import fs from 'fs'
+import path from 'node:path'
+import { mkdir } from 'node:fs/promises'
+import { dbPath, uploadsDir } from '../config.js'
 
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
-
-// 确保uploads目录存在
-const uploadsDir = path.join(__dirname, '../uploads')
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true })
-}
-
-// 数据库文件路径
-const dbPath = path.join(__dirname, 'clipboard.db')
-
-// 单例数据库连接
-let db = null
-
-export function getDB() {
-  if (!db) {
-    db = new sqlite3.Database(dbPath)
-  }
-  return db
-}
+let db
 
 export async function initDatabase() {
-  return new Promise((resolve, reject) => {
-    const db = getDB()
-    
-    // 创建用户表
-    db.run(`
+  await Promise.all([path.dirname(dbPath), uploadsDir].map(dir => mkdir(dir, { recursive: true })))
+  db = await new Promise((resolve, reject) => {
+    const connection = new sqlite3.Database(dbPath, err => err ? reject(err) : resolve(connection))
+  })
+
+  await new Promise((resolve, reject) => {
+    db.exec(`
+      PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         email TEXT UNIQUE NOT NULL,
         password TEXT NOT NULL,
         name TEXT NOT NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      )
-    `, (err) => {
-      if (err) {
-        reject(err)
-        return
-      }
-      
-      // 创建文字剪贴板表
-      db.run(`
-        CREATE TABLE IF NOT EXISTS text_items (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          user_id INTEGER NOT NULL,
-          content TEXT NOT NULL,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          FOREIGN KEY (user_id) REFERENCES users (id)
-        )
-      `, (err) => {
-        if (err) {
-          reject(err)
-          return
-        }
-        
-        // 创建图片剪贴板表
-        db.run(`
-          CREATE TABLE IF NOT EXISTS image_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            filename TEXT NOT NULL,
-            original_name TEXT NOT NULL,
-            size INTEGER NOT NULL,
-            mime_type TEXT NOT NULL,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (user_id) REFERENCES users (id)
-          )
-        `, (err) => {
-          if (err) {
-            reject(err)
-            return
-          }
-          
-          // 创建文件剪贴板表
-          db.run(`
-            CREATE TABLE IF NOT EXISTS file_items (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              user_id INTEGER NOT NULL,
-              filename TEXT NOT NULL,
-              original_name TEXT NOT NULL,
-              size INTEGER NOT NULL,
-              mime_type TEXT NOT NULL,
-              created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-              FOREIGN KEY (user_id) REFERENCES users (id)
-            )
-          `, (err) => {
-            if (err) {
-              reject(err)
-              return
-            }
-            
-            console.log('数据库初始化完成')
-            resolve()
-          })
-        })
-      })
+      );
+      CREATE TABLE IF NOT EXISTS text_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        content TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS image_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        filename TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        mime_type TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS file_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id),
+        filename TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        mime_type TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+    `, err => err ? reject(err) : resolve())
+  })
+}
+
+export function get(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.get(sql, params, (err, row) => err ? reject(err) : resolve(row))
+  })
+}
+
+export function all(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.all(sql, params, (err, rows) => err ? reject(err) : resolve(rows))
+  })
+}
+
+export function run(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.run(sql, params, function (err) {
+      if (err) reject(err)
+      else resolve({ changes: this.changes, lastID: this.lastID })
     })
+  })
+}
+
+export function closeDatabase() {
+  return new Promise((resolve, reject) => {
+    db.close(err => err ? reject(err) : resolve())
   })
 }

@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState, useEffect } from 'react'
-import axios from 'axios'
+import React, { createContext, useContext, useEffect, useState } from 'react'
+import api, { onSessionExpired, setSessionToken } from '../api/client'
 
 const AuthContext = createContext()
 
@@ -10,97 +10,65 @@ export function useAuth() {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [restoreFailed, setRestoreFailed] = useState(false)
 
-  useEffect(() => {
-    const token = localStorage.getItem('token')
-    if (token) {
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`
-      // 验证token是否有效
-      axios.get('/api/auth/me')
-        .then(response => {
-          setUser(response.data.user)
-        })
-        .catch(() => {
-          localStorage.removeItem('token')
-          delete axios.defaults.headers.common['Authorization']
-        })
-        .finally(() => {
-          setLoading(false)
-        })
-    } else {
-      setLoading(false)
-    }
-  }, [])
-
-  const login = async (email, password) => {
-    try {
-      const response = await axios.post('/api/auth/login', { email, password })
-      const { token, user } = response.data
-      
-      localStorage.setItem('token', token)
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`
-      setUser(user)
-      
-      return { success: true }
-    } catch (error) {
-      return { 
-        success: false, 
-        error: error.response?.data?.message || '登录失败' 
-      }
-    }
-  }
-
-  const register = async (email, password, name) => {
-    try {
-      const response = await axios.post('/api/auth/register', { email, password, name })
-      const { token, user } = response.data
-      
-      localStorage.setItem('token', token)
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`
-      setUser(user)
-      
-      return { success: true }
-    } catch (error) {
-      return { 
-        success: false, 
-        error: error.response?.data?.message || '注册失败' 
-      }
-    }
-  }
-
-  const logout = () => {
-    localStorage.removeItem('token')
-    delete axios.defaults.headers.common['Authorization']
+  function logout() {
+    setSessionToken(null)
     setUser(null)
   }
 
-  const changePassword = async (currentPassword, newPassword) => {
-    try {
-      await axios.post('/api/auth/change-password', { 
-        currentPassword, 
-        newPassword 
+  useEffect(() => {
+    const unsubscribe = onSessionExpired(logout)
+    const token = localStorage.getItem('token')
+    if (!token) {
+      setLoading(false)
+      return unsubscribe
+    }
+
+    const controller = new AbortController()
+    const { signal } = controller
+    setSessionToken(token)
+    api.get('/api/auth/me', { signal })
+      .then(({ data }) => {
+        if (!signal.aborted) setUser(data.user)
       })
+      .catch(() => {
+        // The interceptor clears expired credentials. Preserve them on network errors.
+        if (!signal.aborted && localStorage.getItem('token')) setRestoreFailed(true)
+      })
+      .finally(() => {
+        if (!signal.aborted) setLoading(false)
+      })
+    return () => {
+      controller.abort()
+      unsubscribe()
+    }
+  }, [])
+
+  async function authenticate(action, fields, fallback) {
+    try {
+      const { data } = await api.post(`/api/auth/${action}`, fields)
+      setSessionToken(data.token)
+      setUser(data.user)
       return { success: true }
     } catch (error) {
-      return { 
-        success: false, 
-        error: error.response?.data?.message || '修改密码失败' 
-      }
+      return { success: false, error: error.response?.data?.message || fallback }
+    }
+  }
+
+  async function changePassword(currentPassword, newPassword) {
+    try {
+      await api.post('/api/auth/change-password', { currentPassword, newPassword })
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: error.response?.data?.message || '修改密码失败' }
     }
   }
 
   const value = {
-    user,
-    login,
-    register,
-    logout,
-    changePassword,
-    loading
+    user, loading, restoreFailed, logout, changePassword,
+    login: (email, password) => authenticate('login', { email, password }, '登录失败'),
+    register: (email, password, name) => authenticate('register', { email, password, name }, '注册失败')
   }
-
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
-  )
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
