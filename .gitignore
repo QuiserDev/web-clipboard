@@ -39,6 +39,14 @@ Thumbs.db
 # Runtime data
 tmp/
 temp/
+/data/
+/config.toml
+/config.toml.initialized
+/web-clipboard
+/web-clipboard.exe
+/bin/
+/release/
+server/database/*.db-*
 
 .env.production
 .env.example

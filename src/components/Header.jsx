@@ -1,5 +1,5 @@
 import React from 'react'
-import { Link } from 'react-router-dom'
+import { Link, NavLink } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 
 function Header() {
@@ -16,9 +16,10 @@ function Header() {
           </div>
           
           <div className="nav-links">
+            {user && <span className="nav-user">欢迎，{user.name}</span>}
+            <NavLink to="/terminal" className="btn btn-secondary">终端工具</NavLink>
             {user ? (
               <>
-                <span>欢迎，{user.name}</span>
                 <Link to="/change-password" className="btn btn-secondary">
                   修改密码
                 </Link>

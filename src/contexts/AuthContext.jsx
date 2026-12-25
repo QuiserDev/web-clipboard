@@ -12,13 +12,19 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true)
   const [restoreFailed, setRestoreFailed] = useState(false)
 
-  function logout() {
+  function clearSession() {
     setSessionToken(null)
     setUser(null)
   }
 
+  function logout() {
+    // Capture this token before clearing Axios defaults, even if offline.
+    if (localStorage.getItem('token')) api.post('/api/auth/logout').catch(() => {})
+    clearSession()
+  }
+
   useEffect(() => {
-    const unsubscribe = onSessionExpired(logout)
+    const unsubscribe = onSessionExpired(clearSession)
     const token = localStorage.getItem('token')
     if (!token) {
       setLoading(false)
@@ -59,6 +65,7 @@ export function AuthProvider({ children }) {
   async function changePassword(currentPassword, newPassword) {
     try {
       await api.post('/api/auth/change-password', { currentPassword, newPassword })
+      clearSession()
       return { success: true }
     } catch (error) {
       return { success: false, error: error.response?.data?.message || '修改密码失败' }

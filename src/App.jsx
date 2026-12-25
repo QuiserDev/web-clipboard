@@ -4,6 +4,7 @@ import Header from './components/Header'
 import Login from './components/Login'
 import Register from './components/Register'
 import Dashboard from './components/Dashboard'
+import TerminalGuide from './components/TerminalGuide'
 import ChangePassword from './components/ChangePassword'
 import ViewAllItems from './components/clipboards/ViewAllItems'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
@@ -42,6 +43,7 @@ function AppContent() {
     <>
       <Header />
       <Routes>
+        <Route path="/terminal" element={<TerminalGuide />} />
         <Route 
           path="/login" 
           element={!user ? <Login /> : <Navigate to="/dashboard" />} 

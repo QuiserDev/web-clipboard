@@ -1,0 +1,110 @@
+.cli-guide {
+  max-width: 960px;
+  padding-block: 2rem 4rem;
+  overflow-wrap: anywhere;
+  color: #25283b;
+}
+
+.cli-heading, .cli-group h3, .cli-platform, .cli-command button {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.cli-heading { justify-content: space-between; }
+.cli-heading h1 { font-size: clamp(1.55rem, 4vw, 2rem); }
+.cli-guide h2 { font-size: 1.3rem; }
+.cli-guide > h2 { margin-top: 2rem; }
+.cli-guide a { color: #5746ac; text-underline-offset: 3px; }
+.cli-guide p, .cli-command > span { color: #606477; font-size: 0.94rem; }
+.cli-guide p { margin-top: 0.4rem; }
+.cli-guide button { cursor: pointer; border: none; font: inherit; }
+.cli-guide code { font: 0.95rem/1.6 ui-monospace, Consolas, monospace; }
+
+.cli-platform {
+  flex-wrap: wrap;
+  margin: 1rem 0;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  background: #f1f2f8;
+  border-radius: 9px;
+  width: fit-content;
+}
+
+.cli-platform button {
+  flex: auto;
+  padding: 0.55rem 0.9rem;
+  border-radius: 7px;
+  font-size: 0.9rem;
+  color: #545771;
+  background: transparent;
+}
+
+.cli-platform button[aria-pressed="true"] {
+  background: white;
+  color: #5544ab;
+  font-weight: 600;
+  box-shadow: 0 1px 4px #30365c24;
+}
+
+.cli-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid #ebeef4;
+}
+
+.cli-command code { user-select: all; white-space: pre-wrap; }
+.cli-command button {
+  min-height: 40px;
+  padding: 0.4rem 0.75rem;
+  border-radius: 7px;
+  background: #f2f2fc;
+  color: #5544ab;
+  gap: 0.4rem;
+  font-size: 0.875rem;
+}
+
+.cli-command button:hover { background: #e4e4fa; }
+.cli-install .cli-command {
+  grid-template-columns: minmax(0, 1fr) auto;
+  color: #fff;
+  background: #24273c;
+  margin-bottom: 1rem;
+  padding: 1rem 1.15rem;
+  border: 0;
+  border-radius: 9px;
+}
+
+.cli-install .cli-command button { background: #6156c4; color: white; }
+.cli-install .cli-command button:hover { background: #7366db; }
+.cli-group { padding-block: 1rem 0.55rem; }
+.cli-group h3 { margin-bottom: 0.85rem; font-size: 1rem; }
+.cli-group h3 code {
+  background: #efedfc;
+  color: #5544ab;
+  padding: 0.1rem 0.6rem;
+  border-radius: 6px;
+  font-weight: 700;
+}
+
+.cli-faq { padding-block: 0.25rem; }
+.cli-faq details + details { border-top: 1px solid #ebeef4; }
+.cli-faq summary { cursor: pointer; padding: 1rem 0; font-weight: 500; }
+.cli-faq summary::marker { color: #6654bd; }
+.cli-faq details[open] { padding-bottom: 1rem; }
+.cli-faq details[open] summary { padding-bottom: 0.25rem; color: #5544ab; }
+
+@media (max-width: 700px) {
+  .cli-guide { padding: 1rem 0.85rem 2rem; }
+  .cli-guide .card { padding-inline: 1rem; }
+  .cli-guide .cli-command { gap: 0.25rem 0.65rem; }
+  .cli-group .cli-command { grid-template-columns: minmax(0, 1fr) auto; padding-block: 0.85rem; }
+  .cli-group .cli-command button { grid-area: 1 / 2 / 3; }
+  .cli-group .cli-command > span { font-size: 0.85rem; }
+  .cli-install .cli-command { grid-template-columns: 1fr; padding: 0.85rem; }
+  .cli-install .cli-command button { justify-content: center; margin-top: 0.55rem; }
+  .cli-platform, .cli-platform button { width: 100%; }
+}

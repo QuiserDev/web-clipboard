@@ -1,0 +1,105 @@
+name: Build and release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: python3 test/terminal.py
+      - run: go vet ./... && go test -race ./...
+      - name: Cross compile and checksum
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: |
+          node scripts/release.mjs "$VERSION"
+          python3 test/terminal.py "release/$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries
+          path: |
+            release/*/web-clipboard-*
+            release/*/SHA256SUMS
+            release/*/cli/web-clipboard-cli-*
+  arm64-smoke:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: release
+      - name: Verify and run shipped binaries on Linux ARM64
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: |
+          test "$(uname -m)" = aarch64
+          (
+            cd "release/$VERSION"
+            sha256sum --check --ignore-missing SHA256SUMS
+            chmod +x web-clipboard-linux-arm64
+            tar -xzf web-clipboard-clients.tar.gz cli/SHA256SUMS
+            cd cli
+            sha256sum --check SHA256SUMS
+          )
+          python3 test/terminal.py "release/$VERSION"
+  windows-smoke:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: release
+      - name: Check PowerShell syntax, local session ACL and Windows entry points
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        shell: pwsh
+        run: |
+          go test ./internal/install ./cmd/web-clipboard-cli
+          if ($LASTEXITCODE) { throw 'Windows unit tests failed' }
+          $release = Join-Path 'release' $env:VERSION
+          $server = Join-Path $release 'web-clipboard-windows-amd64.exe'
+          if ((& $server -version) -cne $env:VERSION) { throw 'Server version mismatch' }
+          foreach ($name in 'cbt','cbf','cbd') {
+            $exe = Join-Path $env:RUNNER_TEMP "$name.exe"
+            Copy-Item (Join-Path $release 'cli/web-clipboard-cli-windows-amd64.exe') $exe
+            if ((& $exe -v) -cne $env:VERSION) { throw 'Client version mismatch' }
+            & $exe --help
+            if ($LASTEXITCODE) { throw "$name --help failed" }
+          }
+  publish:
+    needs: [build, arm64-smoke, windows-smoke]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: release
+      - name: Publish only tested tag artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "release/$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes SHA256SUMS web-clipboard-* cli/web-clipboard-cli-*

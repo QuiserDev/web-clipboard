@@ -1,19 +1,45 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 
-// Set all data paths before loading the application, including on developer machines.
+// Always run the actual embedded server against a disposable deployment.
 const root = await mkdtemp(path.join(tmpdir(), 'web-clipboard-test-'))
-const uploads = path.join(root, 'uploads')
-process.env.DATABASE_PATH = path.join(root, 'db', 'test.db')
-process.env.UPLOAD_PATH = uploads
-process.env.JWT_SECRET = 'temporary-test-session'
-const { initDatabase, closeDatabase, run } = await import('../server/database/db.js')
-const { default: app } = await import('../server/app.js')
+const uploads = path.join(root, 'data', 'uploads')
+const config = path.join(root, 'config.toml')
+const binary = path.resolve('bin', process.platform === 'win32' ? 'web-clipboard.exe' : 'web-clipboard')
 let server, base, owner, other
+
+function run(query, params) {
+  const db = new DatabaseSync(path.join(root, 'data', 'clipboard.db'))
+  try { return db.prepare(query).run(...params) } finally { db.close() }
+}
+
+async function start() {
+  server = spawn(binary, ['-config', config], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] })
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { server.kill(); reject(new Error('startup timeout')) }, 10000)
+    let logs = ''
+    server.once('error', reject)
+    server.once('exit', () => { clearTimeout(timer); reject(new Error(logs)) })
+    server.stderr.on('data', data => {
+      logs += data
+      if (logs.includes(base)) { clearTimeout(timer); resolve() }
+    })
+  })
+}
+
+async function stop() {
+  if (!server || server.exitCode !== null || server.signalCode) return
+  const done = once(server, 'exit')
+  server.kill()
+  await done
+}
 
 function request(url, { token = owner?.token, method = 'GET', body } = {}) {
   const headers = {}
@@ -34,22 +60,43 @@ async function post(url, body, status = 200, token) {
 
 const credentials = { email: 'owner@example.test', name: '测试', password: 'test_password' }
 before(async () => {
-  await initDatabase()
-  server = app.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  base = `http://127.0.0.1:${server.address().port}`
+  const probe = createServer().listen(0, '127.0.0.1')
+  await once(probe, 'listening')
+  const { port } = probe.address()
+  base = `http://127.0.0.1:${port}`
+  await new Promise(resolve => probe.close(resolve))
+  await mkdir(path.join(root, 'originals'))
+  const legacy = new DatabaseSync(path.join(root, 'old.db'))
+  legacy.exec(`CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT,password TEXT,name TEXT,created_at DATETIME);
+    CREATE TABLE text_items(id INTEGER PRIMARY KEY,user_id INTEGER,content TEXT,created_at DATETIME);
+    CREATE TABLE file_items(id INTEGER PRIMARY KEY,user_id INTEGER,filename TEXT,original_name TEXT,size INTEGER,mime_type TEXT,created_at DATETIME);
+    CREATE TABLE image_items AS SELECT * FROM file_items;
+    INSERT INTO users VALUES (7,'legacy@example.test','$2a$10$/smwK4aM2UFja2s2M0l3LeRkvGFyN5V7sNi.xfcvGCFs83wPrHWca','旧用户',CURRENT_TIMESTAMP);
+    INSERT INTO file_items VALUES (15,7,'1700000000000-321.txt','旧文件.txt',6,'text/plain',CURRENT_TIMESTAMP);`)
+  legacy.close()
+  await writeFile(path.join(root, 'originals', '1700000000000-321.txt'), 'legacy')
+  await writeFile(config, `[server]\nhost="127.0.0.1"\nport=${port}\n[storage]\ndata_dir="./data"\nlegacy_database="old.db"\nlegacy_uploads="originals"\n`)
+  await start()
   owner = await post('/api/auth/register', credentials)
   other = await post('/api/auth/register', { ...credentials, email: 'other@example.test' }, 200, null)
 })
 
 after(async () => {
-  if (server) {
-    server.close()
-    server.closeAllConnections()
-    await once(server, 'close')
-    await closeDatabase()
-  }
+  await stop()
   await rm(root, { recursive: true, force: true })
+})
+
+test('迁移后用原密码登录，重启保留会话，旧文件 URL 和删除 ID 继续可用', async () => {
+  const { token } = await post('/api/auth/login', { email: 'legacy@example.test', password: credentials.password })
+  await stop()
+  await start()
+  const url = '/uploads/1700000000000-321.txt'
+  assert.equal((await request(url)).status, 404)
+  assert.equal(await (await request(url, { token })).text(), 'legacy')
+  assert.equal((await request('/api/clipboard/file/15', { token, method: 'DELETE' })).status, 200)
+  assert.deepEqual(await readdir(uploads), [])
+  assert.deepEqual(await readdir(path.join(root, 'originals')), ['1700000000000-321.txt'])
+  assert.match(await (await request('/view-all/text')).text(), /\/assets\//)
 })
 
 test('注册去重、登录和修改密码', async () => {
@@ -86,8 +133,8 @@ test('文字原样保存、时间一致、同秒稳定排序且兼容旧删除�
   assert.equal(new Date(item.createdAt).toISOString(), item.createdAt)
   assert.deepEqual((await (await request(url)).json()).items, [item])
   assert.deepEqual((await (await request(url, { token: other.token })).json()).items, [])
-  await run(`INSERT INTO text_items (user_id, content, created_at) VALUES
-    (?, 'old', '2100-01-01 00:00:00'), (?, 'new', '2100-01-01 00:00:00')`, [owner.user.id, owner.user.id])
+  run(`INSERT INTO items (user_id,kind,content,created_at) VALUES
+    (?, 'text','old','2100-01-01T00:00:00.000Z'), (?, 'text','new','2100-01-01T00:00:00.000Z')`, [owner.user.id, owner.user.id])
   const { items } = await (await request(`${url}?limit=1`)).json()
   assert.deepEqual(items.map(row => row.content), ['new'])
   const deleted = await request(url, { method: 'DELETE', body: { id: item.id } })
@@ -133,14 +180,15 @@ test('非图片上传被拒绝时不遗留文件', async () => {
   assert.deepEqual(await readdir(uploads), [])
 })
 
-test('重新打开现有数据库后，旧文件仍然可以读取和删除', async () => {
-  const filename = '1700000000000-321.txt'
-  await writeFile(path.join(uploads, filename), 'legacy')
-  const { lastID } = await run(`INSERT INTO file_items (user_id, filename, original_name, size, mime_type)
-    VALUES (?, ?, 'old.txt', 6, 'text/plain')`, [owner.user.id, filename])
-  await closeDatabase()
-  await initDatabase()
-  assert.equal(await (await request(`/uploads/${filename}`)).text(), 'legacy')
-  assert.equal((await request(`/api/clipboard/file/${lastID}`, { method: 'DELETE' })).status, 200)
-  assert.deepEqual(await readdir(uploads), [])
+test('批量定位只返回标识，插入、删除后不替换目标，跨账号不可访问', async () => {
+  const { items } = await post('/api/cli/resolve', { kind: 'text', positions: [2, 1, 99, 1] })
+  assert.equal(items[0].content, undefined)
+  assert.equal(items[2].id, 0)
+  assert.equal(items[1].id, items[3].id)
+  await post('/api/clipboard/text', { content: 'later' })
+  const url = `/api/cli/text/${items[0].id}`
+  assert.equal(await (await request(url)).text(), 'old')
+  assert.equal((await request(url, { token: other.token })).status, 404)
+  assert.equal((await request(`/api/clipboard/text/${items[0].id}`, { method: 'DELETE' })).status, 200)
+  assert.equal((await request(url)).status, 404)
 })

@@ -1,181 +1,93 @@
-# 在线剪贴板 (Web Clipboard)
+# Web Clipboard · 在线剪贴板
 
-一个支持文字、图片、文件存储的在线剪贴板应用，基于 React + Express + SQLite 构建。
+在网页和无桌面终端之间传文字、图片和文件。Go 服务端内嵌 React 网页，SQLite 记录账号、会话和历史，上传内容保存在本机。运行时不需要 Node.js、Go、外部数据库或 JWT 密钥。
 
-## 功能特性
+> **已有 Node 版数据？先不要启动新程序或原地更新。** 先确认真实存储位置、停写、备份，再按[迁移与回退指南](docs/deployment.md)在独立目录切换。首次切换需要重新登录，不需要重新注册。
 
-- **文字剪贴板** — 复制粘贴文字内容，随时查看历史记录
-- **图片剪贴板** — 上传图片到云端，支持预览和下载
-- **文件剪贴板** — 上传任意文件，支持下载和原文件名保留
-- **用户认证** — 注册 / 登录 / 修改密码，JWT 令牌鉴权
-- **数据隔离** — 每位用户只能查看和管理自己的剪贴板内容
-- **响应式设计** — 适配桌面和移动端浏览器
+## 全新部署
 
-## 技术栈
+选择目标架构的服务端，校验 SHA-256，放在有写权限的私有目录下。例如 Linux ARM64：
 
-| 层面 | 技术 |
-|------|------|
-| 前端框架 | React 18 + React Router 6 |
-| 构建工具 | Vite 4 |
-| 后端框架 | Express 4 |
-| 数据库 | SQLite 3 |
-| 认证方式 | JWT (jsonwebtoken) + bcryptjs |
-| 文件上传 | Multer |
-| 开发工具 | concurrently（并行启动前后端） |
-
-## 项目结构
-
-```
-web-clipboard/
-├── server/
-│   ├── index.js                 # 初始化数据库、监听端口
-│   ├── app.js                   # Express 应用、路由、错误处理
-│   ├── config.js                # 环境变量和存储路径
-│   ├── database/
-│   │   └── db.js                # 数据库初始化与连接管理
-│   ├── middleware/
-│   │   ├── auth.js              # JWT 认证中间件
-│   │   └── asyncHandler.js      # 异步路由的统一异常处理
-│   ├── routes/
-│   │   ├── auth.js              # 注册 / 登录 / 用户信息 / 修改密码
-│   │   └── clipboard.js         # 文字 / 图片 / 文件 CRUD
-│   └── uploads/                 # 上传文件存储目录
-├── src/
-│   ├── main.jsx                 # 应用入口
-│   ├── App.jsx                  # 路由配置
-│   ├── index.css                # 全局样式
-│   ├── api/client.js            # Axios 实例与登录过期处理
-│   ├── contexts/AuthContext.jsx # 用户认证上下文
-│   └── components/
-│       ├── Header.jsx           # 导航栏
-│       ├── Login.jsx            # 登录页
-│       ├── Register.jsx         # 注册页
-│       ├── Dashboard.jsx        # 主面板（三类剪贴板）
-│       ├── ChangePassword.jsx   # 修改密码页
-│       ├── Toast.jsx            # 消息提示组件
-│       ├── FileIcon.jsx         # 文件类型图标
-│       └── clipboards/
-│           ├── TextClipboard.jsx    # 文字剪贴板
-│           ├── UploadClipboard.jsx  # 图片和文件上传
-│           ├── ClipboardItems.jsx   # 首页与历史页共用列表
-│           ├── ImagePreview.jsx     # 已登录用户的图片预览
-│           ├── DeleteDialog.jsx     # 删除确认
-│           ├── clipboard.js         # 复制、下载、大小与时间格式化
-│           └── ViewAllItems.jsx     # 查看全部记录
-├── test/                       # HTTP + SQLite、前端工具函数回归测试
-├── index.html                  # HTML 模板
-├── vite.config.js              # Vite 配置（含 API 代理）
-├── .env.production             # 本地配置，不提交到版本库
-└── package.json
+```sh
+chmod +x web-clipboard-linux-arm64
+./web-clipboard-linux-arm64
 ```
 
-## 快速开始
+打开 `http://127.0.0.1:5000` 注册。首次启动在程序旁创建 `config.toml`、初始化标记和 `data/`。要另存配置，传 `-config /absolute/path/to/config.toml`。路径相对配置文件解析，修改后重启生效：
 
-### 环境要求
+```toml
+[server]
+host = "127.0.0.1"
+port = 5000
 
-- 推荐 Node.js 22 或 24 LTS（运行测试需要 Node.js 18 或更高版本）
-- npm >= 7
+[storage]
+data_dir = "./data"
+```
 
-### 安装
+- 外网使用 HTTPS 反向代理，保留 Host 和端口，设置 `X-Forwarded-Proto`。不要直接公开 `data/`。公开站点仍允许注册，应用没有文件大小上限，请结合代理限制和磁盘容量决定开放范围。
+- 若要提供终端安装，把**同版本**的 `web-clipboard-clients.tar.gz` 解压到程序旁，得到 `cli/SHA256SUMS` 和各平台客户端。单独的服务端即可运行网页，但没有客户端包时安装脚本无法完成下载。
+- Web 登录有效期 24 小时，终端 30 天，重启不会强制登出。改密撤销该账号全部会话。数据库保存令牌摘要；文件预览和下载也必须登录。
 
-```bash
-cd web-clipboard
+## 终端
+
+只在信任的实例上执行安装脚本。替换示例地址，保留实际端口。安装和更新使用同一条命令；日常使用不检查更新。
+
+```sh
+# Linux / macOS / BSD / Termux
+curl -fsSL https://cb.example.com:8443/install.sh | sh
+```
+
+```powershell
+# Windows PowerShell
+irm https://cb.example.com:8443/install.ps1 | iex
+```
+
+默认安装到 `~/.local/bin`、Termux 的 `$PREFIX/bin` 或 Windows 的 `%LOCALAPPDATA%\WebClipboard\bin`。按安装提示配置 PATH。首次登录使用网页账号；密码不回显、不保存，不占用管道。没有交互终端时先在对应系统用户的交互环境下运行 `cbt -c`。
+
+```sh
+cbt "部署完成"            # 上传文字
+printf '  hello' | cbt    # 原样保留空白，不补换行
+cbf nginx.conf *.png      # 按内容识别图片
+cbd -l                    # 只列最近 10 条
+cbd -lfn20                # 列最近 20 个文件，包括图片
+cbd                       # 获取最新一条：文字到 stdout，文件落盘
+cbd -t2 -o nginx.conf     # 第二条文字另存为文件
+cbd -f 1 2 3 -o ./        # 批量获取，单次确定目标
+cbd -i                    # 获取最新图片
+cbt -c                    # 共享菜单：重新登录、切换账号、退出
+```
+
+序号按本次查询实时计算，不缓存。非交互环境遇同名文件默认拒绝覆盖，需要时显式指定 `--force`。Shell 的 `>` 可能提前截断文件，需要保护时请用 `-o`。文字最多 10,000 个 UTF-16 单元，拒绝纯空白。更多用法见[命令约定](docs/cli-requirements.md)。
+
+## 开发与发布
+
+使用 Go（版本见 `go.mod`）、Node.js 24+ 和 npm。先构建网页，Go 才能嵌入 `dist/`。
+
+```sh
 npm ci
+npm run dev              # Vite 和 Go，开发配置位于 tmp/dev/
+npm test                 # 构建网页、Go 测试、生成 bin/、HTTP 和前端测试
+python3 test/terminal.py # Unix：隔离 HOME 和伪终端，使用上一步的二进制
+go vet ./...
+go test -race ./...
 ```
 
-### 配置环境变量
+`npm run dev` 的代理默认指向 `http://127.0.0.1:5000`，更换开发端口后同步设置 `CLIPBOARD_DEV_TARGET`。只构建当前平台：
 
-服务端读取项目根目录的 `.env.production`，同名的系统环境变量优先。开发时可不创建；生产部署时请配置 `NODE_ENV=production` 并设置独立的随机 `JWT_SECRET`。例如：
-
-```env
-NODE_ENV=production
-PORT=5000
-DATABASE_PATH=./server/database/clipboard.db
-UPLOAD_PATH=./server/uploads
-JWT_SECRET=
-```
-
-可执行 `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` 生成随机值填入 `JWT_SECRET`，不要提交到仓库。生产模式下留空会拒绝启动；开发环境未配置时使用临时密钥，重启后需重新登录。
-
-`DATABASE_PATH`、`UPLOAD_PATH` 支持绝对路径；相对路径以项目根目录为基准。**从旧版升级时，务必确认路径指向已有数据库和上传目录**，旧版忽略这两个配置。默认位置及表结构未变。不要把数据目录放在公开的 `dist/` 目录中。
-
-### 开发模式
-
-前后端并行启动，支持热更新：
-
-```bash
-npm run dev
-```
-
-- 前端：`http://localhost:3000`
-- 后端 API：`http://localhost:5000`
-- Vite 自动将 `/api` 和 `/uploads` 请求代理到后端
-
-### 回归测试
-
-```bash
-npm test
-```
-
-使用 Node.js 内置测试框架、随机本地端口和临时数据库/上传目录，覆盖认证、文字保真、上传下载、用户隔离、删除和旧记录读取。不会读写已有剪贴板数据。
-
-### 生产部署
-
-```bash
-# 构建前端
+```sh
 npm run build
-
-# 启动后端（服务 /api 和静态文件）
-npm run server
+go build -o bin/ . ./cmd/web-clipboard-cli
 ```
 
-构建后 Express 直接托管 `dist/` 目录，只需访问 `http://localhost:5000` 即可。
+完整发行由 GitHub Actions 的 `v*` 标签触发，手动运行只构建测试产物。也可运行 `node scripts/release.mjs vX.Y.Z`，输出目录 `release/vX.Y.Z/` 必须不存在。Android ARM 32 位需要 NDK，Linux x86_64 环境设置 `ANDROID_NDK_HOME` 或直接指定 `ANDROID_ARM_CC`；缺少 NDK 时可用 `SKIP_ANDROID_ARM=1` 构建其余目标。不要把跳过的目标标为可用。
 
-## API 接口
+- `main.go`、`internal/config`：内嵌资源、启动、配置、正常关闭。
+- `internal/storage`、`internal/auth`：SQLite 初始化、迁移、账号与会话。
+- `internal/server`、`internal/protocol`：网页接口、统一时间线、流式传输与共享协议。
+- `cmd/web-clipboard-cli`、`internal/cli`、`internal/install`：终端会话、命令、安装和更新。
+- `src/`：React 网页。`test/`、`scripts/`：跨进程回归、备份、对比与构建工具。
 
-### 认证相关
-
-| 方法 | 路径 | 说明 | 认证 |
-|------|------|------|------|
-| POST | `/api/auth/register` | 用户注册 | 否 |
-| POST | `/api/auth/login` | 用户登录 | 否 |
-| GET | `/api/auth/me` | 获取当前用户 | 是 |
-| POST | `/api/auth/change-password` | 修改密码 | 是 |
-
-### 剪贴板相关
-
-| 方法 | 路径 | 说明 | 认证 |
-|------|------|------|------|
-| POST | `/api/clipboard/text` | 保存文字 | 是 |
-| GET | `/api/clipboard/text?limit=N` | 获取文字列表 | 是 |
-| DELETE | `/api/clipboard/text/:id` | 删除文字 | 是 |
-| POST | `/api/clipboard/image` | 上传图片 | 是 |
-| GET | `/api/clipboard/image?limit=N` | 获取图片列表 | 是 |
-| DELETE | `/api/clipboard/image/:id` | 删除图片 | 是 |
-| POST | `/api/clipboard/file` | 上传文件 | 是 |
-| GET | `/api/clipboard/file?limit=N` | 获取文件列表 | 是 |
-| DELETE | `/api/clipboard/file/:id` | 删除文件 | 是 |
-| GET | `/uploads/:filename` | 读取本人上传的图片或文件 | 是 |
-
-所有需认证的接口都应携带 `Authorization: Bearer <token>`。旧上传地址仍然有效，但不能匿名打开；网页通过带认证的请求获取内容后预览或下载。升级时请一起更新前后端。删除仅需记录 ID，不需要提交文件名。
-
-## 数据库
-
-使用 SQLite 单文件数据库，包含四张表：
-
-- **users** — 用户信息（邮箱、加密密码、昵称）
-- **text_items** — 文字内容（关联用户 ID）
-- **image_items** — 图片元信息（文件名、MIME、大小）
-- **file_items** — 文件元信息（文件名、MIME、大小）
-
-默认数据库文件和上传文件位于 `server/` 目录下，不纳入版本控制。使用自定义位置时请自行配置忽略和备份。
-
-## 限制说明
-
-- 文字内容最大 **10,000** 个字符
-- 文件上传大小受 Multer 默认限制（无 body 大小限制，文件无硬性截断）
-- 单用户数据量取决于 SQLite 和磁盘空间
-- 暂无分页，前端默认拉取最近 5 条，查看全部页面一次性加载所有记录
+[部署与回退](docs/deployment.md) · [验证记录与平台限制](docs/validation.md) · [服务端需求](docs/server-requirements.md) · [终端需求](docs/cli-requirements.md)
 
 ## License
 
