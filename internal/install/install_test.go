@@ -74,6 +74,25 @@ func TestRegister(t *testing.T) {
 	}
 }
 
+func TestEmbeddedUpdater(t *testing.T) {
+	for _, ps := range []bool{true, false} {
+		const base = "https://cb.example.com:8443"
+		const v = "v1.2.3-rc.10"
+		for _, host := range []string{"https://example.com/path", "http://example.com", "https://example.com'", "https://a@b", "https://example.com:0"} {
+			if _, err := UpdateScript(host, v, ps); err == nil {
+				t.Errorf("accepted unexpected origin %q", host)
+			}
+		}
+		if _, err := UpdateScript(base, "bad'version", ps); err == nil {
+			t.Fatal("accepted invalid version")
+		}
+		script, err := UpdateScript(base, v, ps)
+		if err != nil || !strings.Contains(script, "'"+base+"'") || !strings.Contains(script, "'"+v+"'") || !strings.Contains(script, "WEB_CLIPBOARD_UPDATE_FROM") {
+			t.Fatal("missing origin, version or ownership check", err)
+		}
+	}
+}
+
 func TestPowerShellSyntax(t *testing.T) {
 	for _, name := range []string{"pwsh", "powershell"} {
 		if exe, err := exec.LookPath(name); err == nil {

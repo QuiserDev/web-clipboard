@@ -54,6 +54,35 @@ func TestDownloadOptions(t *testing.T) {
 	}
 }
 
+func TestPrintedText(t *testing.T) {
+	for _, tt := range []struct {
+		args, text string
+		tty        bool
+		want       string
+	}{
+		{"", "abc", true, "abc\n"}, {"-t", "abc", false, "abc"},
+		{"-t", " abc\t ", true, " abc\t \n"}, {"-t1", "abc\r\n", true, "abc\r\n"},
+		{"1 2", "abc\n\n", true, "abc\n\nabc\n\n"}, {"1 2", "abc", true, "abc\nabc\n"},
+		{"1 2", "abc\n", false, "abc\n\nabc\n"},
+	} {
+		args := strings.Fields(tt.args)
+		client := fakeClient{handle: func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/api/cli/resolve" {
+				record := protocol.Item{ID: 1, Kind: "text"}
+				if len(args) == 2 {
+					return items(record, record)
+				}
+				return items(record)
+			}
+			return response(tt.text)
+		}}
+		var out, report bytes.Buffer
+		if err := Run("cbd", args, client, nil, &out, &report, tt.tty); err != nil || out.String() != tt.want || report.Len() != 0 {
+			t.Errorf("%+v: got %q, stderr %q, err %v", tt, out.String(), report.String(), err)
+		}
+	}
+}
+
 func TestResolveOnceMixedBatch(t *testing.T) {
 	t.Chdir(t.TempDir())
 	var calls []string
@@ -155,7 +184,7 @@ func TestDownloadBatchDirectory(t *testing.T) {
 	}}
 	var out, report bytes.Buffer
 	err := Run("cbd", []string{"1", "2", "3", "-o", dir, "--force"}, client, nil, &out, &report, true)
-	if err != nil || out.Len() != 0 || !strings.Contains(report.String(), "3/3 B") || !strings.Contains(report.String(), "成功 3，失败 0") {
+	if err != nil || out.Len() != 0 || !strings.Contains(report.String(), "100%  3 B / 3 B") || !strings.Contains(report.String(), "100%  0 B / 0 B") || !strings.Contains(report.String(), "成功 3，失败 0") {
 		t.Fatalf("%v: %q %q", err, out.String(), report.String())
 	}
 	checkFile(t, filepath.Join(dir, "x"), "")

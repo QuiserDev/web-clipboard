@@ -3,9 +3,11 @@ package install
 
 import (
 	_ "embed"
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -72,6 +74,24 @@ func origin(r *http.Request) (string, bool) {
 	return scheme + "://" + r.Host, validHost(r.Host, scheme == "http")
 }
 
+func renderScript(script, base, version string) string {
+	return strings.NewReplacer("@ORIGIN@", base, "@VERSION@", version).Replace(script)
+}
+
+// Only run the installer embedded in the client. Validate both substitutions
+// again before inserting them in shell literals.
+func UpdateScript(base, version string, powershell bool) (string, error) {
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || base != u.Scheme+"://"+u.Host || !validHost(u.Host, u.Scheme == "http") || !versionID.MatchString(version) {
+		return "", errors.New("服务地址或版本无效")
+	}
+	script := unix
+	if powershell {
+		script = windows
+	}
+	return renderScript(script, base, version), nil
+}
+
 func Register(mux *http.ServeMux, version string) {
 	for path, script := range map[string]string{"/install.sh": unix, "/install.ps1": windows} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +106,7 @@ func Register(mux *http.ServeMux, version string) {
 				http.Error(w, "Invalid CLI version", http.StatusInternalServerError)
 				return
 			}
-			_, _ = w.Write([]byte(strings.NewReplacer("@ORIGIN@", base, "@VERSION@", version).Replace(script)))
+			_, _ = w.Write([]byte(renderScript(script, base, version)))
 		})
 	}
 }

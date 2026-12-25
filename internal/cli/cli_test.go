@@ -207,6 +207,37 @@ func TestShortUploadAbortsBeforeFooter(t *testing.T) {
 	}
 }
 
+func TestFileSizes(t *testing.T) {
+	for n, want := range map[int64]string{
+		0: "0 B", 1023: "1023 B", 1024: "1 KB", 1536: "1.5 KB", 2047: "2 KB",
+		1<<20 - 1: "1 MB", 12345678: "11.77 MB", 3 << 30: "3 GB", 1 << 40: "1 TB",
+	} {
+		if got := fileSize(n); got != want {
+			t.Errorf("%d: got %s, want %s", n, got, want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "over")
+	writeFile(t, path, strings.Repeat("x", 1025))
+	limit := int64(1024)
+	if _, err := (command{}).fileRequest(path, &limit); err == nil || !strings.Contains(err.Error(), "1 KB (1025 B)，超过服务端上限 1 KB (1024 B)") {
+		t.Fatalf("rounded sizes obscured limit: %v", err)
+	}
+}
+
+func TestProgress(t *testing.T) {
+	var out bytes.Buffer
+	r := (command{interactive: true, stderr: &out}).progress(strings.NewReader(strings.Repeat("x", 3072)), "demo", 3072)
+	if _, err := io.ReadFull(r, make([]byte, 1536)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "\rdemo  50%  1.5 KB / 3 KB\rdemo 100%  3 KB / 3 KB  \n" {
+		t.Fatalf("progress: %q", got)
+	}
+}
+
 func TestStreamingUploadAndAuthStop(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "large")
 	writeFile(t, path, "")
@@ -229,7 +260,7 @@ func TestStreamingUploadAndAuthStop(t *testing.T) {
 	}}
 	var out, report bytes.Buffer
 	err := Run("cbf", []string{path, path, path}, client, nil, &out, &report, true)
-	if !errors.Is(err, ErrAuth) || calls != 2 || out.Len() != 0 || !strings.Contains(report.String(), "2097152/2097152 B") || !strings.Contains(report.String(), "成功 1，失败 1") {
+	if !errors.Is(err, ErrAuth) || calls != 2 || out.Len() != 0 || !strings.Contains(report.String(), "100%  2 MB / 2 MB") || !strings.Contains(report.String(), "成功 1，失败 1") {
 		t.Fatalf("%v %d %q", err, calls, report.String())
 	}
 }

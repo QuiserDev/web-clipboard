@@ -27,7 +27,7 @@ digest() {
 }
 fetch() {
     # Disable curlrc, URL globbing and redirects; both files must be same-origin.
-    code=$(curl -q -gfsS -o "$2" -w '%{http_code}' "$origin/cli/$1") || die "下载失败：$1"
+    code=$(curl -q -gfsS --connect-timeout 15 --max-time 300 -o "$2" -w '%{http_code}' "$origin/cli/$1") || die "下载失败：$1"
     [ "$code" = 200 ] || die "下载失败：$1 (HTTP $code)"
 }
 
@@ -76,6 +76,9 @@ if exists "$main"; then
     [ -f "$bin/$target" ] && [ ! -L "$bin/$target" ] && [ "$main" -ef "$bin/$target" ] || conflict "$main"
     [ "$(digest "$main")" = "$old" ] || conflict "$main"
 fi
+if [ -n "${WEB_CLIPBOARD_UPDATE_FROM:-}" ] && [ "$old" != "$WEB_CLIPBOARD_UPDATE_FROM" ]; then
+    die '本机安装已变化或不是标准安装，未覆盖。请重新运行安装命令。'
+fi
 for name in web-clipboard-cli cbt cbf cbd; do
     if found=$(command -v "$name"); then
         [ "$found" = "$bin/$name" ] || conflict "$found"
@@ -105,7 +108,9 @@ else
 fi
 actual=$("$client" -v </dev/null)
 [ "$actual" = "$version" ] || die "版本不匹配：需要 $version，得到 $actual"
-"$client" --setup "$origin" </dev/null
+if [ -z "${WEB_CLIPBOARD_UPDATE_FROM:-}" ]; then
+    "$client" --setup "$origin" </dev/null
+fi
 
 # The login prompt can take arbitrarily long. Recheck ownership immediately
 # before switching all three commands, and never clobber on first install.

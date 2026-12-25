@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 
-def interactive(argv, prompts, data=None):
+def interactive(argv, prompts, data=None, ok=True):
     pid, fd = pty.fork()
     if pid == 0:
         if data is not None:
@@ -47,7 +47,8 @@ def interactive(argv, prompts, data=None):
     finally:
         os.close(fd)
         _, status = os.waitpid(pid, 0)
-    assert status == 0 and not prompts, (argv, status, len(prompts))
+    assert (status == 0) == ok and not prompts, (argv, status, len(prompts))
+    return output.replace(b'\r\n', b'\n')
 
 
 def command(*args, data=b'', ok=True):
@@ -68,6 +69,35 @@ def post(path, body, token=None):
         return json.load(resp)
 
 
+def update_from(previous):
+    # Create an older standard install inside this test's disposable HOME.
+    # Keep the new binary on the server, not in the installation directory.
+    bindir = work / '.local/bin'
+    link = bindir / 'web-clipboard-cli'
+    current = link.resolve(strict=True)
+    assert current.parent == bindir and current.name.startswith('.web-clipboard-cli-')
+    old = bindir / ('.web-clipboard-cli-' + hashlib.sha256(previous.read_bytes()).hexdigest())
+    assert not old.exists()
+    shutil.copy2(previous, old)
+    link.unlink()
+    link.symlink_to(old.name)
+    current.unlink()
+    check = command('cbd', '--check-update')
+    assert '发现新版本'.encode() in check and version.encode() in check
+    assert '已取消更新'.encode() in interactive(['cbf', '-c'], [('请选择 [0]', '4'), ('[y/N]', '')])
+    assert link.resolve(strict=True) == old
+    sums = cli / 'SHA256SUMS'
+    manifest = sums.read_bytes()
+    sums.write_text('0' * 64 + f'  web-clipboard-cli-{target}\n')
+    confirm = [('请选择 [0]', '4'), ('[y/N]', 'y')]
+    assert 'SHA256 校验失败'.encode() in interactive(['cbt', '-c'], confirm.copy(), ok=False)
+    assert link.resolve(strict=True) == old and command('cbt', '-v') != (version + '\n').encode()
+    sums.write_bytes(manifest)
+    assert '更新成功'.encode() in interactive(['cbd', '-c'], confirm.copy())
+    assert link.resolve(strict=True) == current and not old.exists()
+    print('PASS: check only, default cancel, bad checksum keeps old install, confirmed upgrade')
+
+
 def exercise():
     email, other = 'tty@example.test', 'other@example.test'
     password, new = 'sample-password', 'sample-replacement'
@@ -76,10 +106,18 @@ def exercise():
     installer = ['sh', '-c', 'curl -fsS ' + url + '/install.sh | sh']
     interactive(installer, [('邮箱：', email), ('的密码：', password)])
     interactive(installer, [])
-    assert command('cbt', '-v') == (version + '\n').encode()
+    if len(sys.argv) == 3:
+        update_from(Path(sys.argv[2]).resolve(strict=True))
+    for name in ('cbt', 'cbf', 'cbd'):
+        assert command(name, '-v') == (version + '\n').encode()
+        assert version.encode() in command(name, '--check-update')
+    assert version.encode() in interactive(['cbt', '-c'], [('请选择 [0]', '4')])
     raw = ' \t中文\r\n  无末尾换行🙂  '.encode()
     assert not command('cbt', data=raw)
     assert command('cbd') == command('cbd', '-t1') == raw
+    assert interactive(['cbd', '-t'], []) == raw + b'\n'
+    assert not interactive(['sh', '-c', 'cbd -t > "$HOME/redirect.txt"'], [])
+    assert (work / 'redirect.txt').read_bytes() == raw
     post('/api/auth/change-password', dict(currentPassword=password, newPassword=new), web['token'])
     command('cbt', data=b'not submitted', ok=False)
     with tempfile.TemporaryFile() as f:
@@ -117,11 +155,24 @@ def exercise():
     assert command('cbd', '-t') == raw + b'!'
     command('cbd', '-t', '-o', str(out / names[0]), '--force')
     assert (out / names[0]).read_bytes() == raw + b'!'
+    command('cbt', data=b'line\n')
+    assert interactive(['cbd'], []) == b'line\n'
+    assert interactive(['cbd', '-t', '1', '2'], []) == b'line\n' + raw + b'!\n'
+    sample = work / 'size.bin'
+    sample.write_bytes(b'x' * 1536)
+    progress = b'100%  1.5 KB / 1.5 KB'
+    assert progress in interactive(['cbf', str(sample)], [])
+    assert b'\tsize.bin\t1.5 KB\t' in command('cbd', '-lfn1')
+    assert progress in interactive(['cbd', '-f', '-o', str(out)], [])
+    assert (out / sample.name).read_bytes() == sample.read_bytes()
+    mixed = interactive(['cbd', '2', '1', '-o', str(out), '--force'], [])
+    assert '成功 2，失败 0'.encode() in mixed
     interactive(['cbf', '-c'], [('请选择 [0]', '2'), ('邮箱：', other), ('的密码：', password)])
     assert command('cbd', '-l') == b''
     interactive(['cbd', '--config'], [('请选择 [0]', '3')])
+    assert version.encode() in command('cbf', '--check-update')
     command('cbt', 'logged out', ok=False)
-    print('PASS: install, reinstall, login, pipes, revocation, batch, files, overwrite, switch, logout')
+    print('PASS: install, reinstall, login, TTY newlines, pipes, redirect, revocation, batch, sizes, progress, overwrite, switch, logout')
 
 
 with tempfile.TemporaryDirectory() as temp:
@@ -136,7 +187,7 @@ with tempfile.TemporaryDirectory() as temp:
     arch = {'x86_64': 'amd64', 'aarch64': 'arm64', 'armv7l': 'arm'}.get(platform.machine(), platform.machine())
     target = f'{platform.system().lower()}-{arch}'
     cli = work / 'cli'
-    if len(sys.argv) == 2:
+    if len(sys.argv) >= 2:
         release = Path(sys.argv[1]).resolve()
         version = release.name
         shutil.copy2(release / f'web-clipboard-{target}', work / 'web-clipboard')

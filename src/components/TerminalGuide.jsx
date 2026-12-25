@@ -19,14 +19,15 @@ const examples = [
     ['cbd -l', '只列出最近 10 条，不下载'],
     ['cbd -lfn20', '列出最近 20 个文件，包含图片'],
     ['cbd', '获取最新一条：文字直接输出，文件保存到当前目录'],
-    ['cbd -t2', '输出第二条文字，不额外换行'],
+    ['cbd -t2', '显示第二条文字，管道和重定向保留原文'],
     ['cbd -f', '下载最新文件，包含图片'],
     ['cbd -i', '只下载最新图片'],
     ['cbd -f 1 2 3 -o ./', '将前三个文件下载到当前目录'],
     ['cbd -t -o notes.txt', '把最新文字另存为文件，保留同名保护']
   ]],
-  ['-c', '账号与帮助', [
-    ['cbt -c', '重新登录、切换账号或退出，三个命令共用配置'],
+  ['-c', '账号、更新与帮助', [
+    ['cbt -c', '管理账号，或选择 [4] 检查并安装更新'],
+    ['cbt --check-update', '对比本机与本站版本，只检查，不安装'],
     ['cbd -h', '查看获取命令的完整帮助'],
     ['cbt -v', '查看本机版本，不联网']
   ]]
@@ -126,7 +127,8 @@ export default function TerminalGuide() {
         </details>
         <details>
           <summary>怎样更新或卸载？</summary>
-          <p>重新运行本页安装命令即可更新，保留登录状态。平时不会检查更新。</p>
+          <p>运行 <code>cbt -c</code>，选择 [4] 检查更新。发现新版后输入 y，三个命令会一起更新，保留登录状态。直接回车取消。只想查看版本差异可运行 <code>cbt --check-update</code>。日常使用不会自动检查。</p>
+          <p>如果菜单还没有 [4]，请先重新运行一次本页的安装命令。</p>
           <p>卸载前先在账号菜单中退出登录。确认文件属于本工具后，{windows ? '从 %LOCALAPPDATA%\\WebClipboard\\bin 删除 cbt.exe、cbf.exe、cbd.exe 和 .web-clipboard-cli.sha256。' : '从安装目录删除 cbt、cbf、cbd、web-clipboard-cli 四个软链接及它们指向的 .web-clipboard-cli- 开头的版本文件。'}</p>
         </details>
         <details>

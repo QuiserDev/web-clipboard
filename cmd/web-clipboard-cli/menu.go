@@ -98,7 +98,7 @@ func (c *client) menu() error {
 			status = fmt.Sprintf("已登录（本地记录）\n有效期：剩余 %d 天", int((remaining+24*time.Hour-1)/(24*time.Hour)))
 		}
 	}
-	fmt.Fprintf(c.out, "Web Clipboard\n\n服务器：%s\n账号：%s\n状态：%s\n\n[1] 重新登录\n[2] 切换账号\n[3] 退出登录\n[0] 返回\n", c.Server, email, status)
+	fmt.Fprintf(c.out, "Web Clipboard %s\n\n服务器：%s\n账号：%s\n状态：%s\n\n[1] 重新登录\n[2] 切换账号\n[3] 退出登录\n[4] 检查更新\n[0] 返回\n", version, c.Server, email, status)
 	choice, err := c.Prompt("请选择 [0]：")
 	if err != nil {
 		return err
@@ -121,6 +121,8 @@ func (c *client) menu() error {
 			}
 		}
 		return nil
+	case "4":
+		return c.checkUpdate(c.out, true)
 	default:
 		return errors.New("选项无效")
 	}

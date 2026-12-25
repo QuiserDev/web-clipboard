@@ -26,6 +26,7 @@ func New(db *sql.DB, uploads string, web fs.FS, cliDir, version string) http.Han
 	a.Register(mux)
 	install.Register(mux, version)
 	mux.Handle("GET /cli/", binaries(cliDir))
+	mux.HandleFunc("GET /api/cli/version", cliVersion(cliDir, version))
 	for _, kind := range []string{"text", "file", "image"} {
 		path := "/api/clipboard/" + kind
 		register := func(pattern string, h http.HandlerFunc) {

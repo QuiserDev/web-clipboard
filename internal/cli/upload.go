@@ -178,7 +178,8 @@ func (c command) multipartRequest(f *os.File, name string, limit *int64) (*http.
 	}
 	size := info.Size()
 	if limit != nil && size > *limit {
-		return nil, fmt.Errorf("文件大小 %d B，超过服务端上限 %d B", size, *limit)
+		actual, maximum := compareSizes(size, *limit)
+		return nil, fmt.Errorf("文件大小 %s，超过服务端上限 %s", actual, maximum)
 	}
 	var probe [512]byte
 	n, err := f.ReadAt(probe[:], 0)

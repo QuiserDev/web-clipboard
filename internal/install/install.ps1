@@ -18,7 +18,7 @@
     $asset = "web-clipboard-cli-windows-$arch.exe"
 
     function Download($name, $path) {
-        Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri "$origin/cli/$name" -OutFile $path
+        Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 300 -Uri "$origin/cli/$name" -OutFile $path
     }
     function Digest($path) {
         (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
@@ -37,6 +37,9 @@
         CheckFile $stamp
         $old = [IO.File]::ReadAllText($stamp).Trim()
         if ($old -notmatch '^[a-f0-9]{64}$') { throw "文件冲突，未覆盖：$stamp" }
+    }
+    if ($env:WEB_CLIPBOARD_UPDATE_FROM -and $old -ne $env:WEB_CLIPBOARD_UPDATE_FROM) {
+        throw '本机安装已变化或不是标准安装，未覆盖。请重新运行安装命令。'
     }
     $missing = @()
     foreach ($name in $commands) {
@@ -76,8 +79,10 @@
         if ($LASTEXITCODE -ne 0 -or @($actual).Count -ne 1 -or $actual -cne $version) {
             throw "版本不匹配：需要 $version，得到 $actual"
         }
-        & $client --setup $origin
-        if ($LASTEXITCODE -ne 0) { throw '配置 Web Clipboard 失败' }
+        if (!$env:WEB_CLIPBOARD_UPDATE_FROM) {
+            & $client --setup $origin
+            if ($LASTEXITCODE -ne 0) { throw '配置 Web Clipboard 失败' }
+        }
 
         if ($old -ne $want -or $missing.Count) {
             # Copies work with both CMD and PowerShell without symlink privileges.

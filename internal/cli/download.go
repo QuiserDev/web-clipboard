@@ -22,7 +22,7 @@ func (c command) list(o downloadOptions) error {
 	}
 	kinds := map[string]string{"text": "文本", "file": "文件", "image": "图片"}
 	for i, item := range records.Items {
-		name, size := item.OriginalName, fmt.Sprintf("%d B", item.Size)
+		name, size := item.OriginalName, fileSize(item.Size)
 		if item.Kind == "text" {
 			name, size = strings.Join(strings.Fields(item.Content), " "), ""
 		}
@@ -62,14 +62,19 @@ func (c command) download(o downloadOptions) error {
 			if err != nil {
 				return label, err
 			}
-			if wroteText {
+			if wroteText && !c.interactive {
 				if _, err := io.WriteString(c.stdout, "\n"); err != nil {
 					return label, err
 				}
 			}
-			_, err = c.stdout.Write(data)
+			if c.interactive && len(data) > 0 && data[len(data)-1] != '\n' {
+				data = append(data, '\n')
+			}
+			if _, err := c.stdout.Write(data); err != nil {
+				return label, err
+			}
 			wroteText = true
-			return label, err
+			return "", nil
 		}
 		target, err := o.destination(item)
 		if err != nil {
@@ -213,7 +218,8 @@ func (c command) copyRecord(dst io.Writer, item protocol.Item, target string) er
 	}
 	n, err := io.Copy(dst, c.progress(resp.Body, target, item.Size))
 	if err == nil && n != item.Size {
-		return fmt.Errorf("文件大小不符：应为 %d B，收到 %d B", item.Size, n)
+		want, got := compareSizes(item.Size, n)
+		return fmt.Errorf("文件大小不符：应为 %s，收到 %s", want, got)
 	}
 	return err
 }

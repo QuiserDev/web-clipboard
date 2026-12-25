@@ -53,6 +53,9 @@ func run() error {
 	if len(args) == 1 && (args[0] == "-c" || args[0] == "--config") {
 		return c.menu()
 	}
+	if len(args) == 1 && args[0] == "--check-update" {
+		return c.checkUpdate(os.Stdout, false)
+	}
 	var input io.Reader = os.Stdin
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		input = nil
